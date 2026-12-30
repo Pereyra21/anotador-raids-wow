@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anotador de raids · WoW Forever</title>
+  <link rel="stylesheet" href="css/estilo.css">
+</head>
+<body>
+  <header>
+    <h1>Anotador de raids <small>WoW Forever</small></h1>
+    <div class="acciones">
+      <button id="exportar" type="button">Exportar copia</button>
+      <button id="importar" type="button">Importar copia</button>
+      <input id="archivo" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+  <nav id="pestanas">
+    <button type="button" data-vista="sesion">Sesión</button>
+    <button type="button" data-vista="jugadores">Jugadores</button>
+    <button type="button" data-vista="contadores">Contadores</button>
+    <button type="button" data-vista="historial">Historial</button>
+  </nav>
+  <p id="aviso" role="alert" hidden></p>
+  <main id="vista"></main>
+  <footer>Items y stats: <a href="https://forevermybis.com" target="_blank" rel="noopener noreferrer">ForeverMyBis</a> y sus fuentes (<a href="LICENCIAS-DATOS.txt">licencias</a>). Iconos del juego © Blizzard. Proyecto de fans, sin relación con Blizzard.</footer>
+  <script src="js/datos.js"></script>
+  <script src="js/botin.js"></script>
+  <script src="js/combo.js"></script>
+  <script src="js/loot.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
