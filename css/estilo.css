@@ -51,6 +51,17 @@ summary { cursor: pointer; }
 .previa { padding-bottom: 8px; }
 .grupo li[draggable="true"] { cursor: grab; }
 .fila.crear { flex: 2 1 260px; }
+textarea { width: 100%; display: block; margin-bottom: 8px; font: 12px monospace; color: inherit; background: var(--fondo); border: 1px solid var(--borde); border-radius: 6px; padding: 8px; resize: vertical; }
+.graficas { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin: 10px 0; }
+.grafica { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 10px; min-width: 0; }
+.grafica ul { list-style: none; margin: 0; padding: 0; }
+.grafica li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-top: 8px; }
+.quien { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.valor { font-weight: 600; font-variant-numeric: tabular-nums; }
+.valor small { color: var(--suave); font-weight: 400; margin-left: 6px; }
+.riel { grid-column: 1 / -1; height: 8px; }
+.barra { display: block; height: 100%; background: var(--clase); border-radius: 0 4px 4px 0; }
+.cifra { font-variant-numeric: tabular-nums; }
 .conteo, .ficha { display: inline-flex; gap: 6px; align-items: center; }
 .perfil { color: var(--acento); font-size: 13px; }
 a.nombre { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

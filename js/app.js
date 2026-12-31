@@ -34,6 +34,7 @@ function normalizar(d) {
     .map((s) => ({
       ...s,
       fase: Number(s.fase) || 1,
+      metricas: limpiarCombates(s.metricas),
       participantes: recortar(s.participantes.map((p) => (ids.has(p) ? p : null))),
       sinRequisitos: Array.isArray(s.sinRequisitos) ? s.sinRequisitos.filter((p) => ids.has(p)) : [],
       loot: s.loot.filter((l) => l && typeof l.item === "string" && CALIDADES[l.calidad]
@@ -41,7 +42,7 @@ function normalizar(d) {
     }));
   const activos = new Set(jugadores.filter((j) => !j.archivado).map((j) => j.id));
   const cores = (Array.isArray(d.cores) ? d.cores : [])
-    .filter((c) => c && typeof c.id === "string" && typeof c.nombre === "string" && [10, 20, 40].includes(c.tam) && Array.isArray(c.lugares))
+    .filter((c) => c && typeof c.id === "string" && typeof c.nombre === "string" && [5, 10, 20, 40].includes(c.tam) && Array.isArray(c.lugares))
     .map((c) => ({ id: c.id, nombre: c.nombre, tam: c.tam, lugares: recortar(c.lugares.slice(0, c.tam).map((p) => (activos.has(p) ? p : null))) }));
   return { version: 2, fase: Number(d.fase) || 1, jugadores, sesiones, cores, activa: sesiones.some((s) => s.id === d.activa) ? d.activa : null };
 }
@@ -407,7 +408,7 @@ function editorCore(c) {
 
 function vistaCores() {
   const nombre = nombreCore();
-  const tam = h("select", {}, [10, 20, 40].map((t) => opcion(t, `${t} jugadores`)));
+  const tam = h("select", {}, [5, 10, 20, 40].map((t) => opcion(t, `${t} jugadores`, t === 10)));
   return [
     h("h2", {}, `Cores (${datos.cores.length})`),
     h("form", {
@@ -454,7 +455,7 @@ function barraCore(s) {
         onsubmit: (e) => {
           e.preventDefault();
           if (!presentes(s.participantes).length) return avisar("Sumá jugadores antes de guardar el core.");
-          const nuevo = crearCore(nombre.value, tam < 10 ? 10 : tam, s.participantes);
+          const nuevo = crearCore(nombre.value, tam, s.participantes);
           if (nuevo) { s.core = nuevo.id; guardar(); }
         },
       }, campo("Guardar esta banda como core", nombre), h("button", {}, "Guardar core"))),
@@ -474,7 +475,7 @@ function barraCore(s) {
 
 function vistaSesion() {
   const s = datos.sesiones.find((o) => o.id === datos.activa);
-  if (!s) return [h("h2", {}, "Nueva sesión"), formularioNuevaSesion(), vistaCores()].flat();
+  if (!s) return [h("h2", {}, "Nueva sesión"), formularioNuevaSesion(), h("h2", {}, "Importar del juego"), panelImportar(), vistaCores()].flat();
   const inst = instancia(s.instancia);
   const items = (j) => s.loot.filter((l) => l.jugador === j.id).length;
   return [
@@ -495,6 +496,7 @@ function vistaSesion() {
       },
       alMover: (a, b) => { s.participantes = mover(s.participantes, a, b); guardar(); },
     }),
+    ...vistaMetricas(s),
     h("h2", {}, "Loot"),
     formularioLoot(s),
     tablaLoot(s, true),
@@ -528,6 +530,7 @@ function vistaHistorial() {
       h("summary", {}, `${fechaLinda(s.fecha)} · ${instancia(s.instancia).nombre} — ${presentes(s.participantes).length} jugadores, ${s.loot.length} items`),
       h("p", { className: "fichas" }, presentes(s.participantes).map(jugador).map((j) => nombreColor(j))),
       tablaLoot(s, false),
+      vistaMetricas(s),
       h("div", { className: "botones" },
         h("button", { type: "button", onclick: () => { datos.activa = s.id; vista = "sesion"; guardar(); } }, "Editar"),
         h("button", {
