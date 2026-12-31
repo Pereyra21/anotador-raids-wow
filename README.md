@@ -8,6 +8,7 @@ Herramienta web para anotar raids y dungeons: plantel, grupos, loot y contadores
 
 - **Jugadores:** raza, clase, especialización, rol, ILVL y enlace al perfil de Raider.IO.
 - **Sesión:** banda de 10, 20 o 40 (dungeons de 5) en grupos de 5.
+- **Cores:** grupos de raid guardados, que se cargan en una sesión y se pueden editar.
 - **Loot:** buscador de instancia, jefe e item; ordena a los candidatos según las reglas y suma los +1.
 - **Contadores** por fase e **historial** de sesiones.
 

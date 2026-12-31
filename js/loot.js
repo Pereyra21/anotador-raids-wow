@@ -176,7 +176,7 @@ function filaCandidato(s, b, j) {
 }
 
 function quienLoQuiere(s, b) {
-  const filas = s.participantes.map(jugador).map((j) => ({ texto: plano(`${j.nombre} ${CLASES[j.clase].nombre} ${j.spec}`), el: filaCandidato(s, b, j) }));
+  const filas = presentes(s.participantes).map(jugador).map((j) => ({ texto: plano(`${j.nombre} ${CLASES[j.clase].nombre} ${j.spec}`), el: filaCandidato(s, b, j) }));
   const filtrar = () => filas.forEach((f) => { f.el.hidden = !f.texto.includes(plano(b.filtro)); });
   filtrar();
   return [
@@ -233,7 +233,7 @@ function resultado(s, b) {
 }
 
 function formularioLoot(s) {
-  if (!s.participantes.length) return h("p", { className: "suave" }, "Sumá jugadores para anotar el loot.");
+  if (!presentes(s.participantes).length) return h("p", { className: "suave" }, "Sumá jugadores para anotar el loot.");
   const b = borradorDe(s);
   const it = BOTIN.items[b.itemId];
   const hayItem = it || b.libre;

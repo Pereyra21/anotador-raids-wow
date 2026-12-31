@@ -49,6 +49,8 @@ summary { cursor: pointer; }
 .rol.sanador { color: #5fd38a; }
 .rol.dps { color: #ff7b72; }
 .previa { padding-bottom: 8px; }
+.grupo li[draggable="true"] { cursor: grab; }
+.fila.crear { flex: 2 1 260px; }
 .conteo, .ficha { display: inline-flex; gap: 6px; align-items: center; }
 .perfil { color: var(--acento); font-size: 13px; }
 a.nombre { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

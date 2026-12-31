@@ -1,5 +1,5 @@
 const CLAVE = "anotador-wow-forever";
-const vacio = () => ({ version: 2, fase: 1, jugadores: [], sesiones: [], activa: null });
+const vacio = () => ({ version: 2, fase: 1, jugadores: [], sesiones: [], cores: [], activa: null });
 const nuevoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const instancia = (id) => INSTANCIAS.find((i) => i.id === id);
 const jugador = (id) => datos.jugadores.find((j) => j.id === id);
@@ -7,7 +7,20 @@ const jugador = (id) => datos.jugadores.find((j) => j.id === id);
 let datos = cargar();
 let vista = "sesion";
 let editando = null; // id del jugador que se está editando
-let nuevaSesion = null; // fecha y raid elegidas antes de empezar
+let nuevaSesion = null; // fecha, raid y core elegidos antes de empezar
+let coreAbierto = null; // id del core que se está editando
+
+// Una formación es una lista de lugares (5 por grupo); null es un lugar libre.
+const presentes = (lugares) => lugares.filter(Boolean);
+const recortar = (lugares) => {
+  const l = [...lugares];
+  while (l.length && !l.at(-1)) l.pop();
+  return l;
+};
+function sumar(lugares, id) {
+  const libre = lugares.findIndex((p) => !p);
+  if (libre < 0) lugares.push(id); else lugares[libre] = id;
+}
 
 // Descarta lo que no tenga la forma esperada (archivo importado o guardado viejo).
 function normalizar(d) {
@@ -21,12 +34,16 @@ function normalizar(d) {
     .map((s) => ({
       ...s,
       fase: Number(s.fase) || 1,
-      participantes: s.participantes.filter((p) => ids.has(p)),
+      participantes: recortar(s.participantes.map((p) => (ids.has(p) ? p : null))),
       sinRequisitos: Array.isArray(s.sinRequisitos) ? s.sinRequisitos.filter((p) => ids.has(p)) : [],
       loot: s.loot.filter((l) => l && typeof l.item === "string" && CALIDADES[l.calidad]
         && (ids.has(l.jugador) || (l.jugador === null && l.categoria === "banco"))),
     }));
-  return { version: 2, fase: Number(d.fase) || 1, jugadores, sesiones, activa: sesiones.some((s) => s.id === d.activa) ? d.activa : null };
+  const activos = new Set(jugadores.filter((j) => !j.archivado).map((j) => j.id));
+  const cores = (Array.isArray(d.cores) ? d.cores : [])
+    .filter((c) => c && typeof c.id === "string" && typeof c.nombre === "string" && [10, 20, 40].includes(c.tam) && Array.isArray(c.lugares))
+    .map((c) => ({ id: c.id, nombre: c.nombre, tam: c.tam, lugares: recortar(c.lugares.slice(0, c.tam).map((p) => (activos.has(p) ? p : null))) }));
+  return { version: 2, fase: Number(d.fase) || 1, jugadores, sesiones, cores, activa: sesiones.some((s) => s.id === d.activa) ? d.activa : null };
 }
 
 function cargar() {
@@ -205,6 +222,7 @@ function borrarJugador(j) {
   // Si tiene historial se archiva, para no romper las sesiones viejas.
   if (datos.sesiones.some((s) => s.participantes.includes(j.id))) j.archivado = true;
   else datos.jugadores = datos.jugadores.filter((o) => o.id !== j.id);
+  for (const c of datos.cores) c.lugares = recortar(c.lugares.map((p) => (p === j.id ? null : p)));
   if (editando === j.id) editando = null;
   guardar();
 }
@@ -228,7 +246,7 @@ function vistaJugadores() {
 /* ---------- Sesión ---------- */
 
 function formularioNuevaSesion() {
-  nuevaSesion ??= { fecha: hoy(), instancia: RAIDS[0].id };
+  nuevaSesion ??= { fecha: hoy(), instancia: RAIDS[0].id, core: "" };
   const n = nuevaSesion;
   return h("form", {
     className: "panel fila",
@@ -238,6 +256,8 @@ function formularioNuevaSesion() {
       datos.sesiones.push(s);
       datos.activa = s.id;
       nuevaSesion = null;
+      const core = datos.cores.find((c) => c.id === n.core);
+      if (core) return cargarCore(s, core);
       guardar();
     },
   },
@@ -250,46 +270,57 @@ function formularioNuevaSesion() {
       })),
       alElegir: (v) => { if (v) n.instancia = v; dibujar(); },
     }),
+    datos.cores.length > 0 && campo("Core", h("select", { onchange: (e) => { n.core = e.target.value; } },
+      opcion("", "Sin core", !n.core), datos.cores.map((c) => opcion(c.id, c.nombre, c.id === n.core)))),
     h("button", { className: "principal" }, "Empezar sesión"));
 }
 
-function banda(s) {
-  const { tam } = instancia(s.instancia);
-  const presentes = s.participantes.map(jugador);
+// Los 5 lugares de cada grupo. Se puede arrastrar un jugador a otro lugar para moverlo.
+function banda(lugares, tam, { alQuitar, alMover, items = () => 0 }) {
   const grupos = [];
   for (let g = 0; g < tam / 5; g++) {
-    const lugares = [];
+    const fichas = [];
     for (let i = 0; i < 5; i++) {
-      const j = presentes[g * 5 + i];
-      if (!j) { lugares.push(h("li", { className: "libre" }, "Libre")); continue; }
-      const items = s.loot.filter((l) => l.jugador === j.id).length;
-      lugares.push(h("li", { color: CLASES[j.clase].color, title: `${detalle(j)} · ${j.rol}` },
+      const n = g * 5 + i;
+      const j = lugares[n] && jugador(lugares[n]);
+      const destino = {
+        ondragover: (e) => { e.preventDefault(); },
+        ondrop: (e) => {
+          e.preventDefault();
+          const desde = e.dataTransfer.getData("text/lugar");
+          if (desde !== "" && Number(desde) !== n) alMover(Number(desde), n);
+        },
+      };
+      if (!j) { fichas.push(h("li", { className: "libre", ...destino }, "Libre")); continue; }
+      const cuantos = items(j);
+      fichas.push(h("li", {
+        color: CLASES[j.clase].color, title: `${detalle(j)} · ${j.rol}`, draggable: true,
+        ondragstart: (e) => { e.dataTransfer.setData("text/lugar", String(n)); }, ...destino,
+      },
         icono(CLASES[j.clase].icono, CLASES[j.clase].nombre), icono(iconoSpec(j), j.spec), iconoRol(j.rol),
         j.perfil
           ? h("a", { className: "nombre", color: CLASES[j.clase].color, href: j.perfil, target: "_blank", rel: "noopener noreferrer" }, j.nombre)
           : nombreColor(j),
         j.ilvl && h("span", { className: "suave" }, String(j.ilvl)),
-        items > 0 && h("span", { className: "cuenta", title: "Items recibidos" }, String(items)),
-        h("button", {
-          type: "button", className: "quitar", title: `Quitar a ${j.nombre}`,
-          onclick: () => {
-            if (items && !confirm(`${j.nombre} tiene ${items} item(s) anotados en esta sesión. ¿Quitarlo y borrarlos?`)) return;
-            s.participantes = s.participantes.filter((p) => p !== j.id);
-            s.loot = s.loot.filter((l) => l.jugador !== j.id);
-            guardar();
-          },
-        }, "×")));
+        cuantos > 0 && h("span", { className: "cuenta", title: "Items recibidos" }, String(cuantos)),
+        h("button", { type: "button", className: "quitar", title: `Quitar a ${j.nombre}`, onclick: () => alQuitar(j) }, "×")));
     }
-    grupos.push(h("div", { className: "grupo" }, h("h3", {}, `Grupo ${g + 1}`), h("ul", {}, lugares)));
+    grupos.push(h("div", { className: "grupo" }, h("h3", {}, `Grupo ${g + 1}`), h("ul", {}, fichas)));
   }
   return h("div", { className: "banda" }, grupos);
 }
 
-function agregadores(s) {
-  const { tam } = instancia(s.instancia);
-  const libres = datos.jugadores.filter((j) => !j.archivado && !s.participantes.includes(j.id))
+function mover(lugares, desde, hasta) {
+  const l = [...lugares];
+  while (l.length <= Math.max(desde, hasta)) l.push(null);
+  [l[desde], l[hasta]] = [l[hasta], l[desde]];
+  return recortar(l);
+}
+
+function agregadores(lugares, tam, alSumar) {
+  const libres = datos.jugadores.filter((j) => !j.archivado && !lugares.includes(j.id))
     .sort((a, b) => a.nombre.localeCompare(b.nombre));
-  if (s.participantes.length >= tam) return h("p", { className: "suave" }, "Banda completa.");
+  if (presentes(lugares).length >= tam) return h("p", { className: "suave" }, "Banda completa.");
   if (!libres.length) {
     return h("p", { className: "suave" }, "No quedan jugadores sin sumar. ",
       h("button", { type: "button", onclick: () => ir("jugadores") }, "Cargar jugadores"));
@@ -298,23 +329,172 @@ function agregadores(s) {
     h("span", { className: "suave" }, "Sumar:"),
     libres.map((j) => h("button", {
       type: "button", color: CLASES[j.clase].color, className: "ficha", title: detalle(j),
-      onclick: () => { s.participantes.push(j.id); guardar(); },
+      onclick: () => alSumar(j),
     }, icono(CLASES[j.clase].icono, CLASES[j.clase].nombre), j.nombre)));
+}
+
+function resumen(lugares, tam) {
+  const lista = presentes(lugares).map(jugador);
+  return h("p", { className: "resumen" }, `${lista.length} / ${tam} jugadores`,
+    ROLES.map((r) => h("span", { className: "conteo" }, iconoRol(r), `${r}: ${lista.filter((j) => j.rol === r).length}`)));
+}
+
+/* ---------- Cores ---------- */
+
+// Copia la formación del core a la sesión. No toca el core.
+function cargarCore(s, core) {
+  const { tam } = instancia(s.instancia);
+  const lugares = recortar(core.lugares.slice(0, tam));
+  const conLoot = s.loot.find((l) => l.jugador && !lugares.includes(l.jugador));
+  if (conLoot) {
+    guardar();
+    return avisar(`${jugador(conLoot.jugador).nombre} ya tiene items en esta sesión y no está en ese core. Sacalo de la banda primero.`);
+  }
+  s.participantes = lugares;
+  s.core = core.id;
+  guardar();
+  const afuera = presentes(core.lugares.slice(tam)).length;
+  if (afuera) avisar(`El core es de ${core.tam} y esta instancia de ${tam}: quedaron ${afuera} afuera.`);
+}
+
+function crearCore(nombre, tam, lugares) {
+  const limpio = nombre.trim();
+  if (!limpio) return null;
+  if (datos.cores.some((c) => c.nombre.toLowerCase() === limpio.toLowerCase())) {
+    avisar(`Ya hay un core llamado ${limpio}.`);
+    return null;
+  }
+  const core = { id: nuevoId(), nombre: limpio, tam, lugares: recortar(lugares) };
+  datos.cores.push(core);
+  return core;
+}
+
+const nombreCore = () => h("input", { required: true, maxLength: 32, placeholder: "Ej: Core martes" });
+
+function editorCore(c) {
+  const nombre = h("input", { value: c.nombre, maxLength: 32, required: true });
+  return [
+    h("form", {
+      className: "fila",
+      onsubmit: (e) => {
+        e.preventDefault();
+        const limpio = nombre.value.trim();
+        if (!limpio) return;
+        if (datos.cores.some((o) => o !== c && o.nombre.toLowerCase() === limpio.toLowerCase())) return avisar(`Ya hay un core llamado ${limpio}.`);
+        c.nombre = limpio;
+        guardar();
+      },
+    },
+      campo("Nombre del core", nombre),
+      h("button", {}, "Cambiar nombre"),
+      h("button", {
+        type: "button",
+        onclick: () => {
+          if (!confirm(`¿Borrar el core ${c.nombre}? Los jugadores y las sesiones no se tocan.`)) return;
+          datos.cores = datos.cores.filter((o) => o !== c);
+          coreAbierto = null;
+          guardar();
+        },
+      }, "Borrar core")),
+    resumen(c.lugares, c.tam),
+    agregadores(c.lugares, c.tam, (j) => { sumar(c.lugares, j.id); guardar(); }),
+    banda(c.lugares, c.tam, {
+      alQuitar: (j) => { c.lugares = recortar(c.lugares.map((p) => (p === j.id ? null : p))); guardar(); },
+      alMover: (a, b) => { c.lugares = mover(c.lugares, a, b); guardar(); },
+    }),
+  ];
+}
+
+function vistaCores() {
+  const nombre = nombreCore();
+  const tam = h("select", {}, [10, 20, 40].map((t) => opcion(t, `${t} jugadores`)));
+  return [
+    h("h2", {}, `Cores (${datos.cores.length})`),
+    h("form", {
+      className: "panel fila",
+      onsubmit: (e) => {
+        e.preventDefault();
+        const core = crearCore(nombre.value, Number(tam.value), []);
+        if (core) { coreAbierto = core.id; guardar(); }
+      },
+    }, campo("Nombre del core nuevo", nombre), campo("Tamaño", tam), h("button", {}, "Crear core")),
+    datos.cores.map((c) => h("div", { className: "panel" },
+      h("div", { className: "titulo" },
+        h("strong", {}, `${c.nombre} · ${presentes(c.lugares).length} / ${c.tam}`),
+        h("button", { type: "button", onclick: () => { coreAbierto = coreAbierto === c.id ? null : c.id; dibujar(); } },
+          coreAbierto === c.id ? "Listo" : "Editar")),
+      coreAbierto === c.id && editorCore(c))),
+  ];
+}
+
+// Barra de la sesión: cargar un core, ver quién falta y guardar la formación.
+function barraCore(s) {
+  const { tam } = instancia(s.instancia);
+  const core = datos.cores.find((c) => c.id === s.core);
+  const elegido = h("select", {}, datos.cores.map((c) => opcion(c.id, `${c.nombre} (${presentes(c.lugares).length})`, c === core)));
+  const nombre = nombreCore();
+  const nombres = (ids) => ids.map((id) => jugador(id).nombre).join(", ");
+  const faltan = core ? presentes(core.lugares).filter((id) => !s.participantes.includes(id)) : [];
+  const suplentes = core ? presentes(s.participantes).filter((id) => !core.lugares.includes(id)) : [];
+  // Un core más grande que la instancia no se pisa: se perderían los que no entran.
+  const cambiado = core && core.tam <= tam && JSON.stringify(recortar(core.lugares)) !== JSON.stringify(recortar(s.participantes));
+  return h("div", { className: "panel" },
+    h("div", { className: "fila" },
+      datos.cores.length > 0 && campo("Core", elegido),
+      datos.cores.length > 0 && h("button", {
+        type: "button",
+        onclick: () => {
+          const nuevo = datos.cores.find((c) => c.id === elegido.value);
+          if (presentes(s.participantes).length && !confirm(`Se reemplaza la banda actual por ${nuevo.nombre}. ¿Seguir?`)) return;
+          cargarCore(s, nuevo);
+        },
+      }, "Cargar core"),
+      h("form", {
+        className: "fila crear",
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (!presentes(s.participantes).length) return avisar("Sumá jugadores antes de guardar el core.");
+          const nuevo = crearCore(nombre.value, tam < 10 ? 10 : tam, s.participantes);
+          if (nuevo) { s.core = nuevo.id; guardar(); }
+        },
+      }, campo("Guardar esta banda como core", nombre), h("button", {}, "Guardar core"))),
+    core && h("p", { className: "suave" },
+      `Core: ${core.nombre}. `,
+      faltan.length ? `Faltan: ${nombres(faltan)}. ` : "No falta nadie. ",
+      suplentes.length > 0 && `Suplentes: ${nombres(suplentes)}. `),
+    cambiado && h("button", {
+      type: "button",
+      onclick: () => {
+        if (!confirm(`¿Dejar ${core.nombre} como está armada esta banda?`)) return;
+        core.lugares = recortar(s.participantes);
+        guardar();
+      },
+    }, `Guardar estos cambios en ${core.nombre}`));
 }
 
 function vistaSesion() {
   const s = datos.sesiones.find((o) => o.id === datos.activa);
-  if (!s) return [h("h2", {}, "Nueva sesión"), formularioNuevaSesion()];
+  if (!s) return [h("h2", {}, "Nueva sesión"), formularioNuevaSesion(), vistaCores()].flat();
   const inst = instancia(s.instancia);
-  const presentes = s.participantes.map(jugador);
+  const items = (j) => s.loot.filter((l) => l.jugador === j.id).length;
   return [
     h("div", { className: "titulo" },
       h("h2", {}, `${inst.nombre} · ${fechaLinda(s.fecha)}`),
       h("button", { type: "button", onclick: () => { datos.activa = null; guardar(); } }, "Cerrar sesión")),
-    h("p", { className: "resumen" }, `${presentes.length} / ${inst.tam} jugadores`,
-      ROLES.map((r) => h("span", { className: "conteo" }, iconoRol(r), `${r}: ${presentes.filter((j) => j.rol === r).length}`))),
-    agregadores(s),
-    banda(s),
+    barraCore(s),
+    resumen(s.participantes, inst.tam),
+    agregadores(s.participantes, inst.tam, (j) => { sumar(s.participantes, j.id); guardar(); }),
+    banda(s.participantes, inst.tam, {
+      items,
+      alQuitar: (j) => {
+        const cuantos = items(j);
+        if (cuantos && !confirm(`${j.nombre} tiene ${cuantos} item(s) anotados en esta sesión. ¿Quitarlo y borrarlos?`)) return;
+        s.participantes = recortar(s.participantes.map((p) => (p === j.id ? null : p)));
+        s.loot = s.loot.filter((l) => l.jugador !== j.id);
+        guardar();
+      },
+      alMover: (a, b) => { s.participantes = mover(s.participantes, a, b); guardar(); },
+    }),
     h("h2", {}, "Loot"),
     formularioLoot(s),
     tablaLoot(s, true),
@@ -345,8 +525,8 @@ function vistaHistorial() {
       : h("p", { className: "suave" }, "Nada todavía."),
     h("h2", {}, "Sesiones"),
     [...datos.sesiones].sort((a, b) => b.fecha.localeCompare(a.fecha)).map((s) => h("details", { className: "panel" },
-      h("summary", {}, `${fechaLinda(s.fecha)} · ${instancia(s.instancia).nombre} — ${s.participantes.length} jugadores, ${s.loot.length} items`),
-      h("p", { className: "fichas" }, s.participantes.map(jugador).map((j) => nombreColor(j))),
+      h("summary", {}, `${fechaLinda(s.fecha)} · ${instancia(s.instancia).nombre} — ${presentes(s.participantes).length} jugadores, ${s.loot.length} items`),
+      h("p", { className: "fichas" }, presentes(s.participantes).map(jugador).map((j) => nombreColor(j))),
       tablaLoot(s, false),
       h("div", { className: "botones" },
         h("button", { type: "button", onclick: () => { datos.activa = s.id; vista = "sesion"; guardar(); } }, "Editar"),
@@ -395,9 +575,10 @@ archivo.addEventListener("change", async () => {
   if (!f) return;
   try {
     const nuevos = normalizar(JSON.parse(await f.text()));
-    if (!confirm(`La copia tiene ${nuevos.jugadores.length} jugadores y ${nuevos.sesiones.length} sesiones. Reemplaza todo lo que hay ahora. ¿Seguir?`)) return;
+    if (!confirm(`La copia tiene ${nuevos.jugadores.length} jugadores y ${nuevos.sesiones.length} sesiones y ${nuevos.cores.length} cores. Reemplaza todo lo que hay ahora. ¿Seguir?`)) return;
     datos = nuevos;
     editando = null;
+    coreAbierto = null;
     guardar();
   } catch {
     avisar("Ese archivo no es una copia del anotador.");
