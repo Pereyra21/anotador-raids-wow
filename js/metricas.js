@@ -9,6 +9,7 @@ const RAZA_JUEGO = {
   Orc: "orco", Scourge: "nomuerto", Tauren: "tauren", Troll: "trol",
 };
 const ROL_JUEGO = { TANK: "Tanque", HEALER: "Sanador", DAMAGER: "DPS" };
+const EXTRAS = ["muertes", "evitable", "interrupciones"];
 
 /* ---------- Leer el texto del addon ---------- */
 
@@ -31,7 +32,9 @@ function limpiarCombates(lista) {
   const filas = (x) => (Array.isArray(x) ? x : [])
     .filter((f) => f && typeof f.n === "string" && Number(f.t) > 0)
     .map((f) => ({ n: f.n, c: typeof f.c === "string" ? f.c : "", t: Number(f.t) }));
+  const extras = (k) => Object.fromEntries(EXTRAS.filter((e) => Array.isArray(k[e])).map((e) => [e, filas(k[e])]));
   return (Array.isArray(lista) ? lista : []).filter(Boolean).map((k) => ({
+    ...extras(k),
     nombre: typeof k.nombre === "string" ? k.nombre : "",
     jefe: typeof k.jefe === "string" ? k.jefe : "",
     dura: Number(k.dura) || 0,
@@ -46,11 +49,14 @@ function instanciaDelJuego(nombre) {
 
 /* ---------- Convertir en jugadores, sesión y core ---------- */
 
+// El grupo llega como "Nombre-Apellido" y el medidor usa "Nombre Apellido": se comparan igual.
+const claveNombre = (n) => n.toLowerCase().replace(/[-\s]+/g, " ");
+
 function buscarPorNombre(nombre) {
   const activos = datos.jugadores.filter((j) => !j.archivado);
-  const completo = nombre.toLowerCase();
-  return activos.find((j) => j.nombre.toLowerCase() === completo)
-    ?? activos.find((j) => j.nombre.toLowerCase() === completo.split("-")[0]);
+  const completo = claveNombre(nombre);
+  return activos.find((j) => claveNombre(j.nombre) === completo)
+    ?? activos.find((j) => claveNombre(j.nombre) === nombre.toLowerCase().split("-")[0]);
 }
 
 function jugadorDelJuego(m, faccion) {
@@ -68,7 +74,7 @@ function jugadorDelJuego(m, faccion) {
 }
 
 // Devuelve { nuevos, sinDatos, afuera } para avisar qué pasó.
-function importarCorrida(c, instId, conCore) {
+function importarCorrida(c, instId, destino) {
   const inst = instancia(instId);
   const faccion = c.miembros.map((m) => RAZAS[RAZA_JUEGO[m.raza]]?.faccion).find(Boolean) ?? "Alianza";
   const resultado = { nuevos: 0, sinDatos: 0, afuera: 0 };
@@ -80,11 +86,16 @@ function importarCorrida(c, instId, conCore) {
   }
   s.metricas = c.combates;
 
+  // Se usa el nombre tal como lo escribe el medidor, si aparece ahí.
+  const delMedidor = new Map(c.combates.flatMap((k) => [k.dano, k.cura, k.recibido].flat()).map((f) => [claveNombre(f.n), f.n]));
+
   const orden = { TANK: 0, HEALER: 1 };
   for (const m of [...c.miembros].sort((a, b) => (orden[a.rol] ?? 2) - (orden[b.rol] ?? 2))) {
+    const nombre = delMedidor.get(claveNombre(m.nombre)) ?? m.nombre;
     let j = buscarPorNombre(m.nombre);
+    if (j && claveNombre(j.nombre) === claveNombre(nombre)) j.nombre = nombre.slice(0, 32);
     if (!j) {
-      j = jugadorDelJuego(m, faccion);
+      j = jugadorDelJuego({ ...m, nombre }, faccion);
       if (!j) { resultado.sinDatos++; continue; }
       datos.jugadores.push(j);
       resultado.nuevos++;
@@ -99,13 +110,26 @@ function importarCorrida(c, instId, conCore) {
     s.participantes[lugar] = j.id;
   }
 
-  if (conCore && presentes(s.participantes).length && !s.core) {
+  if (destino && destino !== "nuevo") s.core = destino;
+  else if (!destino) delete s.core;
+  else if (presentes(s.participantes).length && !datos.cores.some((o) => o.id === s.core)) {
     let nombre = `${inst.nombre} ${fechaLinda(s.fecha)}`.slice(0, 32);
     for (let n = 2; datos.cores.some((o) => o.nombre === nombre); n++) nombre = `${inst.nombre.slice(0, 26)} (${n})`;
     s.core = crearCore(nombre, [5, 10, 20, 40].find((t) => t >= inst.tam), s.participantes).id;
   }
   datos.activa = s.id;
   return resultado;
+}
+
+// El core que ya tiene la sesión, o uno del mismo tipo con la mayoría del grupo; si no, uno nuevo.
+function coreSugerido(c, instId) {
+  const anterior = c.id && datos.sesiones.find((s) => s.juego === c.id);
+  if (anterior) return datos.cores.some((o) => o.id === anterior.core) ? anterior.core : "";
+  const ids = c.miembros.map((m) => buscarPorNombre(m.nombre)?.id).filter(Boolean);
+  const comunes = (o) => ids.filter((id) => o.lugares.includes(id)).length;
+  const mejor = datos.cores.filter((o) => !instId || (o.tam === 5) === (instancia(instId).tam === 5))
+    .sort((a, b) => comunes(b) - comunes(a))[0];
+  return mejor && comunes(mejor) > c.miembros.length / 2 ? mejor.id : "nuevo";
 }
 
 /* ---------- Panel para pegar ---------- */
@@ -122,7 +146,10 @@ function panelImportar() {
         try {
           const corridas = leerTexto(caja.value);
           if (!corridas.length) return avisar("El texto no trae ninguna dungeon guardada.");
-          pegado = corridas.map((c) => ({ c, instancia: instanciaDelJuego(c.instancia), usar: true, core: true }));
+          pegado = corridas.map((c) => {
+            const id = instanciaDelJuego(c.instancia);
+            return { c, instancia: id, usar: true, core: coreSugerido(c, id) };
+          });
           avisar("");
           dibujar();
         } catch {
@@ -158,7 +185,10 @@ function panelImportar() {
         `${p.c.instancia} · ${fechaLinda(p.c.fecha)} · ${p.c.miembros.length} jugadores, ${p.c.combates.length} combates`),
       campo("Dungeon o raid", h("select", { onchange: (e) => { p.instancia = e.target.value; } },
         opcion("", "Elegí…", !p.instancia), INSTANCIAS.map((i) => opcion(i.id, i.nombre, i.id === p.instancia)))),
-      h("label", { className: "marca" }, h("input", { type: "checkbox", checked: p.core, onchange: (e) => { p.core = e.target.checked; } }), "Guardar el grupo como core"))),
+      campo("Core", h("select", { onchange: (e) => { p.core = e.target.value; } },
+        opcion("nuevo", "Crear uno nuevo con este grupo", p.core === "nuevo"),
+        opcion("", "Sin core", !p.core),
+        datos.cores.map((o) => opcion(o.id, o.nombre, o.id === p.core)))))),
     h("div", { className: "botones" },
       h("button", { className: "principal" }, "Importar"),
       h("button", { type: "button", onclick: () => { pegado = null; dibujar(); } }, "Cancelar")));
@@ -176,7 +206,7 @@ const colorClase = (c) => CLASES[CLASE_JUEGO[c]]?.color ?? "#9a98a8";
 function sumarCombates(combates, clave) {
   const total = new Map();
   for (const k of combates) {
-    for (const f of k[clave]) {
+    for (const f of k[clave] ?? []) {
       const a = total.get(f.n) ?? { n: f.n, c: f.c, t: 0 };
       a.t += f.t;
       total.set(f.n, a);
@@ -185,19 +215,25 @@ function sumarCombates(combates, clave) {
   return [...total.values()].sort((a, b) => b.t - a.t);
 }
 
-function barras(titulo, filas, segundos, unidad) {
-  const maximo = filas[0]?.t ?? 0;
+// Con porSegundo, las barras se ordenan y miden por segundo; cada fila puede traer su propio tiempo (f.s).
+function barras(titulo, filas, segundos, unidad, porSegundoPrimero = false) {
+  const valor = (f) => (porSegundoPrimero ? f.t / ((f.s ?? segundos) || 1) : f.t);
+  filas = [...filas].sort((a, b) => valor(b) - valor(a));
+  const maximo = filas[0] ? valor(filas[0]) : 0;
   const suma = filas.reduce((n, f) => n + f.t, 0);
   return h("section", { className: "grafica" },
     h("h3", {}, titulo, suma > 0 && ` · ${numero(suma)}`),
     filas.length
       ? h("ul", {}, filas.map((f) => {
-          const porSegundo = segundos ? `${numero(f.t / segundos)} ${unidad}` : "";
+          const s = f.s ?? segundos;
+          const porSegundo = s ? `${numero(f.t / s)} ${unidad}` : "";
           const barra = h("span", { className: "barra", color: colorClase(f.c) });
-          barra.style.width = `${Math.max(1, (f.t / maximo) * 100)}%`;
+          barra.style.width = `${Math.max(1, (valor(f) / maximo) * 100)}%`;
           return h("li", { title: `${f.n}: ${corto.format(f.t)} (${corto.format((f.t / suma) * 100)}%)` },
             h("span", { className: "quien" }, f.n),
-            h("span", { className: "valor" }, numero(f.t), porSegundo && h("small", {}, porSegundo)),
+            porSegundoPrimero
+              ? h("span", { className: "valor" }, porSegundo, h("small", {}, numero(f.t)))
+              : h("span", { className: "valor" }, numero(f.t), porSegundo && h("small", {}, porSegundo)),
             h("span", { className: "riel" }, barra));
         }))
       : h("p", { className: "suave" }, "Sin datos."));
@@ -218,6 +254,35 @@ function tablaPulls(combates) {
       }))))));
 }
 
+// Daño recibido, muertes, daño evitable e interrupciones de cada jugador. "–" es que no se midió.
+function tablaTanqueo(combates, segundosDe) {
+  const recibido = sumarCombates(combates, "recibido");
+  const suma = recibido.reduce((n, f) => n + f.t, 0);
+  const extra = Object.fromEntries(EXTRAS.map((e) => [e, combates.some((k) => k[e]) ? sumarCombates(combates, e) : null]));
+  const nombres = new Map([recibido, ...EXTRAS.map((e) => extra[e] ?? [])].flat().map((f) => [f.n, f.c]));
+  if (!nombres.size) {
+    return h("section", { className: "grafica" }, h("h3", {}, "Tanqueo y supervivencia"),
+      h("p", { className: "suave" }, "Estos combates no traen datos de daño recibido."));
+  }
+  const celda = (texto) => h("td", { className: "cifra" }, texto);
+  const cuenta = (e, n) => celda(extra[e] ? numero(extra[e].find((f) => f.n === n)?.t ?? 0) : "–");
+  return h("section", { className: "grafica" },
+    h("h3", {}, "Tanqueo y supervivencia"),
+    h("div", { className: "tabla" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Jugador", "% del daño recibido", "Recibido por s", "Muertes", "Daño evitable", "Interrupciones"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, [...nombres].map(([n, c]) => {
+        const j = buscarPorNombre(n);
+        const t = recibido.find((f) => f.n === n)?.t ?? 0;
+        const seg = segundosDe(n);
+        return h("tr", {},
+          h("td", {}, h("span", { className: "iconos" }, j && iconoRol(j.rol), h("strong", { className: "nombre", color: colorClase(c) }, n))),
+          celda(suma ? `${corto.format((t / suma) * 100)}%` : "–"),
+          celda(seg ? numero(t / seg) : "–"),
+          cuenta("muertes", n), cuenta("evitable", n), cuenta("interrupciones", n));
+      })))),
+    !EXTRAS.some((e) => extra[e]) && h("p", { className: "suave" }, "Muertes, daño evitable e interrupciones solo aparecen en corridas hechas con la versión nueva del addon."));
+}
+
 function vistaMetricas(s) {
   if (!s.metricas?.length) return [];
   const todos = s.metricas;
@@ -235,8 +300,8 @@ function vistaMetricas(s) {
       h("span", { className: "suave" }, `Tiempo en combate: ${tiempo(segundos)}`)),
     h("div", { className: "graficas" },
       barras("Daño", sumarCombates(combates, "dano"), segundos, "DPS"),
-      barras("Curación", sumarCombates(combates, "cura"), segundos, "HPS"),
-      barras("Daño recibido (tanqueo)", sumarCombates(combates, "recibido"), segundos, "por s")),
+      barras("Curación", sumarCombates(combates, "cura"), segundos, "HPS")),
+    tablaTanqueo(combates, () => segundos),
     h("details", { className: "panel" }, h("summary", {}, "DPS por pull"), tablaPulls(todos)),
   ];
 }

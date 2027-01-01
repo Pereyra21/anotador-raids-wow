@@ -4,12 +4,6 @@ const nuevoId = () => Date.now().toString(36) + Math.random().toString(36).slice
 const instancia = (id) => INSTANCIAS.find((i) => i.id === id);
 const jugador = (id) => datos.jugadores.find((j) => j.id === id);
 
-let datos = cargar();
-let vista = "sesion";
-let editando = null; // id del jugador que se está editando
-let nuevaSesion = null; // fecha, raid y core elegidos antes de empezar
-let coreAbierto = null; // id del core que se está editando
-
 // Una formación es una lista de lugares (5 por grupo); null es un lugar libre.
 const presentes = (lugares) => lugares.filter(Boolean);
 const recortar = (lugares) => {
@@ -21,6 +15,13 @@ function sumar(lugares, id) {
   const libre = lugares.findIndex((p) => !p);
   if (libre < 0) lugares.push(id); else lugares[libre] = id;
 }
+
+// Los ayudantes de arriba tienen que estar definidos antes: cargar() los usa.
+let datos = cargar();
+let vista = "sesion";
+let editando = null; // id del jugador que se está editando
+let nuevaSesion = null; // fecha, raid y core elegidos antes de empezar
+let coreAbierto = null; // id del core que se está editando
 
 // Descarta lo que no tenga la forma esperada (archivo importado o guardado viejo).
 function normalizar(d) {
@@ -48,10 +49,14 @@ function normalizar(d) {
 }
 
 function cargar() {
+  let texto = null;
   try {
-    const texto = localStorage.getItem(CLAVE);
+    texto = localStorage.getItem(CLAVE);
     return texto ? normalizar(JSON.parse(texto)) : vacio();
-  } catch {
+  } catch (error) {
+    // Antes de seguir vacío se aparta lo guardado, para que el próximo guardado no lo pise.
+    console.error(error);
+    try { if (texto) localStorage.setItem(`${CLAVE}-respaldo`, texto); } catch { /* sin espacio */ }
     return vacio();
   }
 }
@@ -406,28 +411,6 @@ function editorCore(c) {
   ];
 }
 
-function vistaCores() {
-  const nombre = nombreCore();
-  const tam = h("select", {}, [5, 10, 20, 40].map((t) => opcion(t, `${t} jugadores`, t === 10)));
-  return [
-    h("h2", {}, `Cores (${datos.cores.length})`),
-    h("form", {
-      className: "panel fila",
-      onsubmit: (e) => {
-        e.preventDefault();
-        const core = crearCore(nombre.value, Number(tam.value), []);
-        if (core) { coreAbierto = core.id; guardar(); }
-      },
-    }, campo("Nombre del core nuevo", nombre), campo("Tamaño", tam), h("button", {}, "Crear core")),
-    datos.cores.map((c) => h("div", { className: "panel" },
-      h("div", { className: "titulo" },
-        h("strong", {}, `${c.nombre} · ${presentes(c.lugares).length} / ${c.tam}`),
-        h("button", { type: "button", onclick: () => { coreAbierto = coreAbierto === c.id ? null : c.id; dibujar(); } },
-          coreAbierto === c.id ? "Listo" : "Editar")),
-      coreAbierto === c.id && editorCore(c))),
-  ];
-}
-
 // Barra de la sesión: cargar un core, ver quién falta y guardar la formación.
 function barraCore(s) {
   const { tam } = instancia(s.instancia);
@@ -475,7 +458,7 @@ function barraCore(s) {
 
 function vistaSesion() {
   const s = datos.sesiones.find((o) => o.id === datos.activa);
-  if (!s) return [h("h2", {}, "Nueva sesión"), formularioNuevaSesion(), h("h2", {}, "Importar del juego"), panelImportar(), vistaCores()].flat();
+  if (!s) return [h("h2", {}, "Nueva sesión"), formularioNuevaSesion(), h("h2", {}, "Importar del juego"), panelImportar()].flat();
   const inst = instancia(s.instancia);
   const items = (j) => s.loot.filter((l) => l.jugador === j.id).length;
   return [
@@ -548,7 +531,7 @@ function vistaHistorial() {
 /* ---------- General ---------- */
 
 function dibujar() {
-  const vistas = { sesion: vistaSesion, jugadores: vistaJugadores, contadores: vistaContadores, historial: vistaHistorial };
+  const vistas = { sesion: vistaSesion, cores: vistaCores, jugadores: vistaJugadores, contadores: vistaContadores, historial: vistaHistorial };
   document.getElementById("vista").replaceChildren(...vistas[vista]().flat());
   for (const b of document.querySelectorAll("#pestanas button")) b.classList.toggle("activa", b.dataset.vista === vista);
 }

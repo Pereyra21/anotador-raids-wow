@@ -11,8 +11,8 @@ button, input, select { font: inherit; color: inherit; background: var(--panel);
 button { cursor: pointer; }
 button:hover { border-color: var(--acento); }
 .principal { background: var(--acento); border-color: var(--acento); color: #14101f; font-weight: 600; }
-nav { display: flex; gap: 6px; margin: 16px 0; border-bottom: 1px solid var(--borde); padding-bottom: 10px; }
-nav button.activa { border-color: var(--acento); color: var(--acento); }
+nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0; border-bottom: 1px solid var(--borde); padding-bottom: 10px; }
+nav button.activa, .subpestanas button.activa { border-color: var(--acento); color: var(--acento); }
 #aviso { border: 1px solid #c9803a; border-radius: 6px; padding: 8px 12px; }
 .panel { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
 .fila { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
@@ -76,6 +76,9 @@ a.nombre { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-sp
 .ficha-item { display: flex; gap: 10px; }
 .ficha-item ul { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .marcas { margin: 8px 0; }
+.subpestanas { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.tarjeta { display: flex; flex-direction: column; gap: 4px; text-align: left; margin: 0; }
 .marca { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
 .fila .marca input { width: auto; }
 .candidatos, .ranking { padding: 0; margin: 8px 0; max-height: 320px; overflow-y: auto; }
